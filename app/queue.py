@@ -46,6 +46,24 @@ async def ack_event(msg_id: str) -> None:
     await r.xack(settings.stream_name, settings.consumer_group, msg_id)
 
 
+async def claim_pending_events(min_idle_ms: int = 30000, count: int = 10) -> list:
+    """Claim pending events that have been idle for min_idle_ms."""
+    r = await get_redis()
+    try:
+        result = await r.xautoclaim(
+            settings.stream_name,
+            settings.consumer_group,
+            settings.consumer_name,
+            min_idle_time=min_idle_ms,
+            start_id="0-0",
+            count=count,
+        )
+        # xautoclaim returns (next_start_id, messages, deleted_ids)
+        return result[1] if result and result[1] else []
+    except Exception:
+        return []
+
+
 async def get_pending_count() -> int:
     r = await get_redis()
     try:

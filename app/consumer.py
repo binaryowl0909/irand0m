@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.currency import convert_to_usd
 from app.database import async_session_factory
 from app.models import Transaction
-from app.queue import ack_event, init_consumer_group, read_events
+from app.queue import ack_event, claim_pending_events, init_consumer_group, read_events
 from app.schemas import EventIn
 
 logger = logging.getLogger(__name__)
@@ -61,9 +61,26 @@ async def run_consumer() -> None:
 
     backoff = 1
     max_backoff = 60
+    loop_count = 0
 
     while True:
         try:
+            # Every 10 iterations, retry pending (failed) events
+            if loop_count % 10 == 0:
+                pending = await claim_pending_events(min_idle_ms=30000, count=10)
+                if pending:
+                    logger.info("Retrying %d pending events", len(pending))
+                    for msg_id, data in pending:
+                        try:
+                            event = EventIn.model_validate_json(data["data"])
+                            await process_event(event)
+                            await ack_event(msg_id)
+                            metrics["events_processed"] += 1
+                        except Exception as e:
+                            logger.error("Retry failed for event: %s", e)
+
+            loop_count += 1
+
             results = await read_events(count=10, block=1000)
             if not results:
                 backoff = 1
@@ -71,15 +88,15 @@ async def run_consumer() -> None:
 
             for _stream, messages in results:
                 for msg_id, data in messages:
-                    event = EventIn.model_validate_json(data["data"])
                     try:
+                        event = EventIn.model_validate_json(data["data"])
                         await process_event(event)
                         await ack_event(msg_id)
                         metrics["events_processed"] += 1
                         backoff = 1
                     except Exception as e:
                         metrics["events_failed"] += 1
-                        logger.error("Failed to process event %s: %s", event.id, e)
+                        logger.error("Failed to process event %s: %s", msg_id, e)
                         await asyncio.sleep(backoff)
                         backoff = min(backoff * 2, max_backoff)
 

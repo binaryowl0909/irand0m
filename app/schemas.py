@@ -1,14 +1,14 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class EventIn(BaseModel):
-    id: str
-    user_id: str
+    id: str = Field(min_length=1)
+    user_id: str = Field(min_length=1)
     amount: Decimal
-    currency: str
+    currency: str = Field(min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     timestamp: datetime
 
 
